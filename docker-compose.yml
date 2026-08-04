@@ -23,7 +23,9 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:-banksampah_password}
       RUN_MIGRATIONS: ${RUN_MIGRATIONS:-true}
     volumes:
+      - ./.env:/var/www/html/.env
       - storage_data:/var/www/html/storage
+
     depends_on:
       db:
         condition: service_healthy

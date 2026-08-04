@@ -11,7 +11,13 @@ if [ -n "$DB_HOST" ]; then
     echo "Database is up and running!"
 fi
 
+# Ensure .env file exists
+if [ ! -f .env ]; then
+    touch .env
+fi
+
 # Ensure storage directories exist and have proper permissions
+
 mkdir -p storage/framework/cache/data \
          storage/framework/sessions \
          storage/framework/views \
