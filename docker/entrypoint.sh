@@ -21,7 +21,14 @@ mkdir -p storage/framework/cache/data \
 chmod -R 775 storage bootstrap/cache || true
 chown -R www-data:www-data storage bootstrap/cache || true
 
+# Auto-generate APP_KEY if missing or placeholder
+if [ -z "$APP_KEY" ] || [ "$APP_KEY" = "base64:GENERATE_YOUR_KEY_HERE" ]; then
+    echo "APP_KEY is empty, generating application key..."
+    php artisan key:generate --force || true
+fi
+
 # Run Laravel optimizations
+
 if [ "$APP_ENV" = "production" ]; then
     echo "Running production optimization..."
     php artisan config:cache || true
