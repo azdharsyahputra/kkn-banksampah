@@ -1,0 +1,151 @@
+name: Laravel CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+env:
+  PHP_VERSION: '8.5'
+  NODE_VERSION: '22'
+  APP_DIR: /www/wwwroot/setorsampahdigitaltalagasari.it.com
+  WEB_USER: www-data
+
+jobs:
+  test-and-build:
+    name: Test and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: mbstring, bcmath, intl, pdo_mysql, pdo_sqlite, zip
+          coverage: none
+          tools: composer:v2
+
+      - name: Cache Composer packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.composer/cache/files
+          key: composer-${{ runner.os }}-${{ hashFiles('**/composer.lock') }}
+          restore-keys: composer-${{ runner.os }}-
+
+      - name: Install Composer dependencies
+        run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Build Vite assets
+        run: npm run build
+
+      - name: Run Laravel tests
+        run: php artisan test --compact
+
+      - name: Install production Composer dependencies
+        run: composer install --no-dev --prefer-dist --no-interaction --no-progress --optimize-autoloader
+
+      - name: Package release artifact
+        run: |
+          tar -czf release.tar.gz \
+            --exclude='./.env' \
+            --exclude='./.env.*' \
+            --exclude='./.git' \
+            --exclude='./.github' \
+            --exclude='./node_modules' \
+            --exclude='./tests' \
+            --exclude='./storage' \
+            --exclude='./release.tar.gz' \
+            .
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: laravel-release-${{ github.sha }}
+          path: release.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    name: Deploy to production
+    if: github.event_name != 'pull_request'
+    needs: test-and-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+
+    steps:
+      - name: Download release artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: laravel-release-${{ github.sha }}
+
+      - name: Upload release archive
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.HOST }}
+          username: ${{ secrets.USERNAME }}
+          key: ${{ secrets.SSH_KEY }}
+          port: ${{ secrets.PORT || 22 }}
+          source: release.tar.gz
+          target: ${{ env.APP_DIR }}
+          overwrite: true
+
+      - name: Activate release on server
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.HOST }}
+          username: ${{ secrets.USERNAME }}
+          key: ${{ secrets.SSH_KEY }}
+          port: ${{ secrets.PORT || 22 }}
+          script_stop: true
+          envs: APP_DIR,WEB_USER
+          script: |
+            set -Eeuo pipefail
+
+            cd "$APP_DIR"
+            trap 'php artisan up >/dev/null 2>&1 || true' EXIT
+
+            php artisan down --render="errors::503" || true
+
+            tar --extract --gzip --file=release.tar.gz --no-same-owner --overwrite
+            rm -f release.tar.gz
+
+            mkdir -p storage/framework/cache \
+              storage/framework/sessions \
+              storage/framework/views \
+              storage/app/public \
+              storage/logs \
+              bootstrap/cache
+
+            php artisan storage:link || true
+            php artisan optimize:clear
+            php artisan migrate --force
+            php artisan optimize
+
+            chown -R "$WEB_USER:$WEB_USER" storage bootstrap/cache
+            find storage -type d -exec chmod 775 {} \;
+            find storage -type f -exec chmod 664 {} \;
+            find bootstrap/cache -type d -exec chmod 775 {} \;
+            find bootstrap/cache -type f -exec chmod 664 {} \;

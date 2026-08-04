@@ -1,0 +1,102 @@
+name: banksampah
+
+services:
+  # PHP Application (Laravel FPM)
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: banksampah_app
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      APP_DEBUG: ${APP_DEBUG:-false}
+      APP_KEY: ${APP_KEY}
+      APP_URL: ${APP_URL:-http://localhost:8080}
+      DB_CONNECTION: mysql
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_DATABASE: ${DB_DATABASE:-banksampah}
+      DB_USERNAME: ${DB_USERNAME:-banksampah_user}
+      DB_PASSWORD: ${DB_PASSWORD:-banksampah_password}
+      RUN_MIGRATIONS: ${RUN_MIGRATIONS:-true}
+    volumes:
+      - storage_data:/var/www/html/storage
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - banksampah_network
+
+  # Nginx Web Server
+  web:
+    image: nginx:alpine
+    container_name: banksampah_web
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-8080}:80"
+    volumes:
+      - ./:/var/www/html:ro
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - app
+    networks:
+      - banksampah_network
+
+  # MySQL Database
+  db:
+    image: mysql:8.0
+    container_name: banksampah_db
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${DB_DATABASE:-banksampah}
+      MYSQL_USER: ${DB_USERNAME:-banksampah_user}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-banksampah_password}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-root_password}
+    ports:
+      - "${DB_PORT_HOST:-3306}:3306"
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${DB_ROOT_PASSWORD:-root_password}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - banksampah_network
+
+  # Queue Worker (Background Jobs)
+  queue:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: banksampah_queue
+    restart: unless-stopped
+    command: php artisan queue:work --tries=3 --timeout=90
+    env_file:
+      - .env
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      APP_KEY: ${APP_KEY}
+      DB_CONNECTION: mysql
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_DATABASE: ${DB_DATABASE:-banksampah}
+      DB_USERNAME: ${DB_USERNAME:-banksampah_user}
+      DB_PASSWORD: ${DB_PASSWORD:-banksampah_password}
+      RUN_MIGRATIONS: "false"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - banksampah_network
+
+networks:
+  banksampah_network:
+    driver: bridge
+
+volumes:
+  db_data:
+  storage_data:
