@@ -4,12 +4,13 @@ set -e
 # Wait for database if DB_HOST is set
 if [ -n "$DB_HOST" ]; then
     echo "Waiting for database connection at $DB_HOST:${DB_PORT:-3306}..."
-    until nc -z -v -w30 "$DB_HOST" "${DB_PORT:-3306}"; do
+    until php -r "try { new PDO('mysql:host=' . getenv('DB_HOST') . ';port=' . (getenv('DB_PORT') ?: 3306), getenv('DB_USERNAME'), getenv('DB_PASSWORD')); exit(0); } catch (Throwable \$e) { exit(1); }" 2>/dev/null; do
         echo "Database is unavailable - sleeping..."
         sleep 2
     done
     echo "Database is up and running!"
 fi
+
 
 # Ensure .env file exists
 if [ ! -f .env ]; then
